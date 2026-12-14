@@ -1,0 +1,12 @@
+body { font-family: system-ui, sans-serif; margin: 24px; color: #1a1a2e; background: #f6f7fb; }
+header { display: flex; justify-content: space-between; align-items: baseline; }
+h1 { margin: 0; }
+#mood-card { display: flex; gap: 24px; align-items: center; background: #fff;
+  border-radius: 12px; padding: 16px 24px; margin: 16px 0; }
+.score span { font-size: 48px; font-weight: 700; }
+.score small { display: block; color: #888; }
+#mood { font-size: 24px; font-weight: 600; }
+.muted { color: #667; margin-top: 4px; }
+table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; }
+th, td { padding: 8px 12px; text-align: right; border-bottom: 1px solid #eee; }
+th:nth-child(2), td:nth-child(2) { text-align: left; }
