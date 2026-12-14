@@ -193,7 +193,7 @@ class Monitor:
                 code = r["f12"]
                 if code not in latest or r["f124"] > latest[code]["f124"]:
                     latest[code] = dict(r)
-        self.history = {k: h for k, h in self.history.items() if h and fresh(h[-1][0], now)}
+        self.history = {k: h for k, h in self.history.items() if k in latest and h and fresh(h[-1][0], now)}
         watch, pool = [], []
         for code, r in latest.items():
             rising = self.track(r)

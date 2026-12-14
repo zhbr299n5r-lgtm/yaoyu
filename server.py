@@ -7,11 +7,13 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from observation import Observation
 from flows import RANKS, TOPICS, collect
 from strategy import MAX_AGE, Monitor, local_time, session, topic_metrics
 
 PUBLIC = Path(__file__).parent / "public"
 monitor = Monitor()
+observation = Observation()
 lock = threading.Lock()
 cached = None
 last_good = None
@@ -78,8 +80,10 @@ def snapshot():
                 errors.append("指数时间倒退")
         topics, feeds = display_cache.update(data, day, now)
         missing = [k for k in ("沪深指数", *RANKS, *TOPICS) if k not in data]
-        # 中断后重新积累三次有效采样。旧榜单仅出现在 feeds 中。
-        if missing:
+        # 三个榜单是同字段的重叠样本。仅用本轮可验证的行，缺少关键风控数据时暂停。
+        blocked = ("沪深指数" in missing or "涨停池" in missing or "炸板池" in missing
+                   or not any(data.get(k) for k in RANKS))
+        if blocked:
             monitor.history.clear()
         current = monitor.analyse(data, errors, day, now)
         if "error" in current:
@@ -87,10 +91,10 @@ def snapshot():
         else:
             last_good = {k: current[k] for k in ("stamp", "indices", "market", "breadth",
                                                  "score", "parts", "weight")}
-        if missing or not current["live"] or current.get("error"):
+        if blocked or not current["live"] or current.get("error"):
             monitor.history.clear()
             current.update(pool=[], watch=[])
-            if missing and not current["reason"]:
+            if blocked and not current["reason"]:
                 current["reason"] = "数据不完整，暂停筛选"
         failed = bool(missing or current.get("error") or (session(now) and not current["live"]))
         failures = min(previous + 1, len(INTERVALS) - 1) if failed else 0
@@ -101,7 +105,7 @@ def snapshot():
             end = clock.replace(hour=11 if clock.hour < 12 else 14,
                                 minute=30 if clock.hour < 12 else 57, second=0)
             valid_until = min(valid_until, int(end.timestamp()))
-        cached = dict(current, topics=topics, feeds=feeds, missing=missing, backup=data.get("腾讯指数", []),
+        cached = dict(current, partial=bool(missing and not blocked), topics=topics, feeds=feeds, missing=missing, backup=data.get("腾讯指数", []),
                       failures=failures, interval=interval, nextRefresh=interval, servedAt=now,
                       validUntil=valid_until)
         return cached
@@ -112,9 +116,14 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
 
     def do_GET(self):
-        if urlsplit(self.path).path != "/api/market":
+        route = urlsplit(self.path).path
+        if route == "/api/market":
+            data = snapshot()
+        elif route == "/api/observe":
+            data = observation.snapshot()
+        else:
             return super().do_GET()
-        body = json.dumps(snapshot(), ensure_ascii=False, allow_nan=False).encode()
+        body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")

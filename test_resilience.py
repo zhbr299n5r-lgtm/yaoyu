@@ -113,3 +113,34 @@ class Snapshots(unittest.TestCase):
         self.assertNotIn("score", d)
         self.assertFalse(d["pool"])
         self.assertTrue(d["backup"])
+
+    def test_one_real_rank_suffices_even_when_others_fail(self):
+        for i, elapsed in enumerate((0, 30, 75)):
+            data = complete(T+elapsed, i)
+            del data["净流入榜"], data["大单买入榜"], data["昨日涨停池"]
+            d = self.read(T+elapsed, data)
+        self.assertTrue(d["partial"])
+        self.assertEqual(len(d["pool"]), 1)
+        self.assertEqual(d["pool"][0]["seconds"], 75)
+
+    def test_rank_caches_never_feed_screening(self):
+        self.read(T, complete())
+        self.read(T+20, complete(T+20, 1))
+        data = complete(T+40, 2)
+        for k in flows.RANKS:
+            del data[k]
+        d = self.read(T+40, data)
+        self.assertTrue(all(d["feeds"][k]["cached"] for k in flows.RANKS))
+        self.assertFalse(d["pool"])
+        self.assertFalse(d["rows"])
+        self.assertFalse(server.monitor.history)
+
+    def test_disappearance_restarts_confirmation(self):
+        for i in range(4):
+            data = complete(T+20*i, i)
+            if i == 2:
+                for k in flows.RANKS:
+                    data[k][0]["f12"] = "600222"
+            d = self.read(T+20*i, data)
+        self.assertFalse(d["pool"])
+        self.assertEqual(d["watch"][0]["samples"], 1)

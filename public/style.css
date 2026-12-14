@@ -43,3 +43,12 @@ th:first-child,td:first-child { text-align: left; position: sticky; left: 0; bac
 #backup { padding: 12px; background: #e7efff; border-radius: 10px; margin-top: 10px }
 #rankings .scroll { max-height: 340px }
 #rankings details { margin: 4px 0; padding: 8px 0 }
+#observation { background:white; border-radius:14px; margin:14px 0 }
+#nearNote { font-size:13px; color:#62738d; margin:6px 0 }
+#observation .scroll { max-height:310px; margin-bottom:10px }
+#observation .sectorTitle { margin-top:16px; padding-top:14px; border-top:1px solid #e9edf5 }
+#industry>div { background:#f6f8fc }
+#industry { margin:8px 0 }
+#observation .line { flex-wrap:wrap; gap:4px }
+#observation .cached { color:#a15a08 }
+#nearStocks td:nth-child(5) { color:#2357c5; font-weight:600 }

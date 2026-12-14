@@ -66,7 +66,7 @@ function display(d) {
     ['昨日涨停股涨幅中位数', t.premium == null ? '—' : t.premium.toFixed(2) + '%', t.premium],
     ['昨日涨停样本', t.samples ?? '—']
   ]);
-  el('coverage').textContent = '本轮有效样本 ' + d.rows.length + ' 只';
+  el('coverage').textContent = (d.partial ? '部分来源缺失 · ' : '') + '本轮有效样本 ' + d.rows.length + ' 只';
   el('reason').textContent = d.reason || (d.pool.length
     ? '距板 ≤ 3%，尚未触板，连续两个区间主力和大单净额同增'
     : '暂无通过全部条件的股票，连续性判断至少需要三次有效采样。');
@@ -163,3 +163,49 @@ async function refresh() {
   }
 }
 refresh();
+
+// 独立轮询，东方财富慢响应或超时不影响临板表。
+function observationStatus(id, feed, trading) {
+  const label = el(id);
+  label.classList.toggle('cached', Boolean(feed?.cached));
+  label.textContent = feed?.at
+    ? (feed.cached ? '缓存' : trading ? '采集' : '休市复盘') + ' · ' + china(feed.at)
+    : '数据暂缺';
+}
+
+function showObservation(d) {
+  const near = d.near?.value;
+  observationStatus('nearStatus', d.near, d.trading);
+  observationStatus('sectorStatus', d.sectors, d.trading);
+  if (near) {
+    const matched = near.rows.filter(r => r.flow).length;
+    el('nearNote').textContent = '预筛 ' + near.total + ' 只 · 报价核对通过 ' + near.matched
+      + ' 只 · 临板 ' + near.rows.length + ' 只 · 资金匹配 ' + matched + ' 只'
+      + (matched < near.rows.length ? '。未核实的资金显示为 —' : '');
+  } else {
+    el('nearNote').textContent = '报价暂时无法核对，未生成观察名单。';
+  }
+  table('nearStocks', (near?.rows || []).map(r => [
+    r.name + ' ' + r.code, r.price.toFixed(2), r.pct.toFixed(2) + '%',
+    r.limit.toFixed(2), r.gap.toFixed(2) + '%', money(r.flow?.buy), money(r.flow?.net),
+    money(r.flow?.xl), china(r.stamp)
+  ]));
+  const sector = d.sectors?.value || [];
+  const ends = sector.length > 6 ? [...sector.slice(0,3), ...sector.slice(-3)] : sector;
+  cards('industry', ends.map(r => [r.name, money(r.net), r.net]));
+}
+
+let observed;
+async function refreshObservation() {
+  try {
+    const res = await fetch('api/observe', {cache:'no-store', signal:AbortSignal.timeout(16000)});
+    if (!res.ok) throw Error();
+    observed = await res.json();
+    showObservation(observed);
+  } catch {
+    showObservation({near:{...observed?.near, cached:true}, sectors:{...observed?.sectors, cached:true}});
+  } finally {
+    setTimeout(refreshObservation, 30000);
+  }
+}
+refreshObservation();
