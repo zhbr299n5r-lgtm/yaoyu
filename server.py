@@ -1,17 +1,47 @@
-"""A股看盘软件后端服务：静态页面 + /api/market 数据接口。
-
-运行：python server.py [端口]，默认 8000。
-"""
+"""运行 python server.py [端口]，默认 8000。"""
 import json
 import sys
+import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from flows import get_market_breadth, get_stocks
+from flows import collect
+from strategy import Monitor, session
 
-ROOT = Path(__file__).parent
-PUBLIC = ROOT / "public"
+PUBLIC = Path(__file__).parent / "public"
+monitor = Monitor()
+lock = threading.Lock()
+cached = None
+last_good = None
+
+
+def snapshot():
+    global cached, last_good
+    with lock:
+        now = int(time.time())
+        if (cached and 0 <= now - cached["now"] < 15
+                and session(now) == session(cached["now"])
+                and (not cached["live"] or now - cached["stamp"] <= 90)
+                and all(now - r["f124"] <= 90 for r in cached["pool"])):
+            return cached
+        try:
+            data, errors, day = collect()
+            cached = monitor.analyse(data, errors, day, int(time.time()))
+            if "error" in cached:
+                # 专题保留本次请求的日期和结果，不将其与旧指数重新混合评分。
+                cached = {**(last_good or {}), **cached}
+                return cached
+            if last_good and cached["stamp"] < last_good["stamp"]:
+                raise ValueError("行情时间倒退")
+            last_good = cached
+        except Exception as exc:
+            print(f"行情校验失败 {exc}", file=sys.stderr)
+            cached = dict(last_good or {}, live=False, now=int(time.time()), rows=[], pool=[],
+                          watch=[], topics={}, reason="沪深指数不可用，暂停筛选",
+                          error="行情请求或校验失败")
+        return cached
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -19,37 +49,15 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
 
     def do_GET(self):
-        if self.path == "/api/market":
-            return self.market()
-        return super().do_GET()
-
-    def market(self):
-        try:
-            rows = get_stocks()
-            breadth = get_market_breadth()
-            payload = {
-                "live": True,
-                "now": int(time.time()),
-                "breadth": breadth,
-                "rows": rows,
-            }
-        except Exception as e:  # 接口被拦截/断网时如实返回，前端显示离线
-            payload = {
-                "live": False,
-                "now": int(time.time()),
-                "error": f"{type(e).__name__}: {e}",
-                "breadth": {"up": 0, "down": 0, "flat": 0},
-                "rows": [],
-            }
-        body = json.dumps(payload, ensure_ascii=False).encode()
+        if urlsplit(self.path).path != "/api/market":
+            return super().do_GET()
+        body = json.dumps(snapshot(), ensure_ascii=False, allow_nan=False).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-
-    def log_message(self, fmt, *args):
-        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
 
 if __name__ == "__main__":

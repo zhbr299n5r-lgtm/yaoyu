@@ -1,55 +1,68 @@
-"""资金流数据采集：东方财富 clist 接口。"""
+"""东方财富公开快照。指数资金、个股榜单、涨停专题各自独立。"""
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.request import Request, urlopen
 
-FIELDS = (
-    "f2,f3,f6,f8,f12,f14,f15,f18,"
-    "f62,f64,f65,f66,f70,f71,f72,f100,f124,f350"
-)
+from strategy import local_time
+
+FIELDS = "f2,f3,f6,f8,f12,f13,f14,f15,f18,f62,f64,f65,f66,f70,f71,f72,f100,f124,f350"
+INDEX = ("ulist.np/get?fltt=2&invt=2&fields=f12,f14,f2,f3,f6,f62,f64,f65,"
+         "f66,f70,f71,f72,f104,f105,f106,f124&secids=1.000001,0.399001")
+LIST = ("clist/get?fid={}&po=1&pz=100&pn=1&np=1&fltt=2&invt=2"
+        "&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23&fields=" + FIELDS)
+RANKS = {"净流入榜": "f62", "涨幅榜": "f3", "大单买入榜": "f70"}
+TOPICS = {"涨停池": "TopicZTPool", "炸板池": "TopicZBPool", "昨日涨停池": "YesterdayZTPool"}
 
 
-def fetch(path):
-    url = "https://push2.eastmoney.com/api/qt/" + path
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Referer": "https://quote.eastmoney.com/",
-    }
-    req = Request(url, headers=headers)
-    with urlopen(req, timeout=6) as response:
-        return json.loads(response.read())["data"]
+def fetch(url):
+    req = Request(url, headers={"User-Agent": "Mozilla/5.0",
+                                "Referer": "https://quote.eastmoney.com/"})
+    with urlopen(req, timeout=4) as response:
+        result = json.load(response)
+    if result.get("rc") != 0 or not result.get("data"):
+        raise ValueError("行情源未返回有效数据")
+    return result["data"]
 
 
-def get_stocks(pz=100):
-    """主力净流入排序前 pz 只股票（沪深主板+创业板+科创板）。"""
-    path = (
-        f"clist/get?fid=f62&po=1&pz={pz}&pn=1"
-        "&np=1&fltt=2&invt=2"
-        "&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23"
-        f"&fields={FIELDS}"
-    )
-    diff = fetch(path)["diff"]
-    rows = list(diff.values()) if isinstance(diff, dict) else diff
-    # 接口对停牌等股票会返回 "-"，统一转成数字
-    for r in rows:
-        for k, v in list(r.items()):
-            if v == "-":
-                r[k] = 0
-    return rows
+def quotes(path):
+    for attempt, host in enumerate(("push2", "82.push2", "push2")):
+        if attempt:
+            time.sleep(0.5 * attempt)
+        try:
+            diff = fetch(f"https://{host}.eastmoney.com/api/qt/{path}")["diff"]
+            rows = list(diff.values()) if isinstance(diff, dict) else diff
+            if not rows or not all(isinstance(r, dict) for r in rows):
+                raise ValueError("空行情")
+            return rows
+        except (OSError, ValueError, KeyError, TypeError):
+            if attempt == 2:
+                raise
 
 
-def get_market_breadth():
-    """全市场涨跌家数：用上证指数的 f104/f105/f106（上涨/下跌/平盘家数）。
+def topic(name, day):
+    sort = "zs:desc" if name == "YesterdayZTPool" else "fbt:asc"
+    url = (f"https://push2ex.eastmoney.com/get{name}?ut=7eea3edcaed734bea9cbfc24409ed989"
+           f"&dpt=wz.ztzt&Pageindex=0&pagesize=1000&sort={sort}&date={day}")
+    result = fetch(url)
+    if (str(result["qdate"]) != day or not isinstance(result["pool"], list)
+            or result["tc"] != len(result["pool"])):
+        raise ValueError("专题日期不符或返回不完整")
+    return result["pool"]
 
-    注意：这三个字段是指数口径，不能对个股列表逐只求和。
-    """
-    path = (
-        "stock/get?secid=1.000001"
-        "&fields=f104,f105,f106"
-        "&ut=bd1d9ddb04089700cf9c27f6f7426281"
-    )
-    d = fetch(path)
-    return {
-        "up": d.get("f104", 0) or 0,
-        "down": d.get("f105", 0) or 0,
-        "flat": d.get("f106", 0) or 0,
-    }
+
+def collect():
+    day = local_time(time.time()).strftime("%Y%m%d")
+    data, errors = {}, []
+    with ThreadPoolExecutor(max_workers=7) as executor:
+        tasks = {executor.submit(quotes, INDEX): "沪深指数"}
+        for key, fid in RANKS.items():
+            tasks[executor.submit(quotes, LIST.format(fid))] = key
+        for key, name in TOPICS.items():
+            tasks[executor.submit(topic, name, day)] = key
+        for task in as_completed(tasks):
+            try:
+                data[tasks[task]] = task.result()
+            except Exception as exc:
+                errors.append(f"{tasks[task]}不可用 ({type(exc).__name__})")
+    return data, errors, day
