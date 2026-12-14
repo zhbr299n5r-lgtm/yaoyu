@@ -12,6 +12,7 @@
   <span id="status" role="status">正在获取行情…</span>
 </header>
 <p id="warning" role="alert" hidden></p>
+<p id="backup" hidden></p>
 <main hidden>
   <div id="summary">
   <section class="overview">
@@ -26,13 +27,14 @@
   <details>
     <summary>核对沪深明细和行情时间</summary>
     <div class="scroll"><table>
-      <thead><tr><th>指数</th><th>上涨</th><th>下跌</th><th>平盘</th><th>成交额</th><th>主力净额</th><th>大单买入</th><th>大单卖出</th><th>超大单净额</th><th>北京时间</th></tr></thead>
+      <thead><tr><th>指数</th><th>上涨</th><th>下跌</th><th>平盘</th><th>成交额</th><th>主力净额</th><th>大单买入</th><th>大单卖出</th><th>大单净额</th><th>超大单净额</th><th>北京时间</th></tr></thead>
       <tbody id="indices"></tbody>
     </table></div>
   </details>
   </div>
   <section>
     <div class="line"><h2>短线情绪</h2><small id="topicDate"></small></div>
+    <p id="topicTimes"></p>
     <div id="topics" class="cards"></div>
     <small>沪深专题池剔除 ST、退市及 N/C 标记股。专题按交易日更新，与分秒行情可能不同步。— 表示数据不足。</small>
     <details>
@@ -43,6 +45,10 @@
       </table></div>
     </details>
   </section>
+  <details>
+    <summary>查看个股榜单快照与更新时间</summary>
+    <div id="rankings"></div>
+  </details>
   <section>
     <div class="line"><h2>打板观察池</h2><span id="coverage"></span></div>
     <p id="reason"></p>
@@ -59,7 +65,7 @@
     </details>
   </section>
 </main>
-<footer>东方财富公开行情 · 每轮结束后 15 秒刷新 · 仅取三个榜单的样本，非逐笔成交或封单队列。规则分未经回测，不代表封板概率。</footer>
+<footer>东方财富公开行情 · <span id="interval">每轮结束后 20 秒刷新</span> · 仅取三个榜单的样本，非逐笔成交或封单队列。规则分未经回测，不代表封板概率。</footer>
 <script src="app.js"></script>
 </body>
 </html>

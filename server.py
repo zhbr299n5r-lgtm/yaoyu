@@ -7,8 +7,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from flows import collect
-from strategy import Monitor, session
+from flows import RANKS, TOPICS, collect
+from strategy import MAX_AGE, Monitor, local_time, session, topic_metrics
 
 PUBLIC = Path(__file__).parent / "public"
 monitor = Monitor()
@@ -17,30 +17,93 @@ cached = None
 last_good = None
 
 
+# 仅用于展示的分项快照。策略始终只接收本轮请求取得的原始数据。
+class DisplayCache:
+    def __init__(self):
+        self.feeds = {}
+        self.topics = {}
+        self.failure = None
+
+    def update(self, data, day, now):
+        for name in (*RANKS, *TOPICS):
+            if name not in data:
+                continue
+            rows = data[name]
+            info = {"at": now, "day": day, "size": len(rows)}
+            if name in TOPICS:
+                self.topics[name] = rows
+            else:
+                info["stamp"] = max(r["f124"] for r in rows)
+                info["rows"] = [{k: r[k] for k in ("f12", "f14", "f2", "f3", "f62", "f70", "f72", "f124")}
+                                for r in rows]
+            self.feeds[name] = info
+        feeds = {k: dict(v, cached=k not in data) for k, v in self.feeds.items()}
+        # 炸板率只用同一轮的两张完整列表，绝不拼接旧分母。
+        shown, _ = topic_metrics(self.topics)
+        shown.pop("failure", None)
+        if "涨停池" in data and "炸板池" in data:
+            current, _ = topic_metrics(data)
+            self.failure = (current.get("failure"), now)
+        if self.failure and self.failure[0] is not None:
+            shown["failure"], shown["failureAt"] = self.failure
+        return shown, feeds
+
+
+display_cache = DisplayCache()
+INTERVALS = (20, 30, 45, 60)
+
+
 def snapshot():
     global cached, last_good
     with lock:
         now = int(time.time())
-        if (cached and 0 <= now - cached["now"] < 15
-                and session(now) == session(cached["now"])
-                and (not cached["live"] or now - cached["stamp"] <= 90)
-                and all(now - r["f124"] <= 90 for r in cached["pool"])):
-            return cached
+        if (cached and 0 <= now - cached["now"] < cached["interval"]
+                and local_time(now).date() == local_time(cached["now"]).date()
+                and session(now) == session(cached["now"])):
+            remaining = cached["interval"] - (now - cached["now"])
+            result = dict(cached, servedAt=now, nextRefresh=remaining)
+            if result["live"] and now >= result["validUntil"]:
+                result.update(live=False, pool=[], watch=[], reason="行情过期，暂停筛选")
+            return result
+
+        previous = cached.get("failures", 0) if cached else 0
         try:
             data, errors, day = collect()
-            cached = monitor.analyse(data, errors, day, int(time.time()))
-            if "error" in cached:
-                # 专题保留本次请求的日期和结果，不将其与旧指数重新混合评分。
-                cached = {**(last_good or {}), **cached}
-                return cached
-            if last_good and cached["stamp"] < last_good["stamp"]:
-                raise ValueError("行情时间倒退")
-            last_good = cached
         except Exception as exc:
-            print(f"行情校验失败 {exc}", file=sys.stderr)
-            cached = dict(last_good or {}, live=False, now=int(time.time()), rows=[], pool=[],
-                          watch=[], topics={}, reason="沪深指数不可用，暂停筛选",
-                          error="行情请求或校验失败")
+            data, errors, day = {}, [f"行情请求失败 ({type(exc).__name__})"], ""
+        now = int(time.time())
+        if last_good and data.get("沪深指数"):
+            if min(r["f124"] for r in data["沪深指数"]) < last_good["stamp"]:
+                data.pop("沪深指数")
+                errors.append("指数时间倒退")
+        topics, feeds = display_cache.update(data, day, now)
+        missing = [k for k in ("沪深指数", *RANKS, *TOPICS) if k not in data]
+        # 中断后重新积累三次有效采样。旧榜单仅出现在 feeds 中。
+        if missing:
+            monitor.history.clear()
+        current = monitor.analyse(data, errors, day, now)
+        if "error" in current:
+            current = {**(last_good or {}), **current}
+        else:
+            last_good = {k: current[k] for k in ("stamp", "indices", "market", "breadth",
+                                                 "score", "parts", "weight")}
+        if missing or not current["live"] or current.get("error"):
+            monitor.history.clear()
+            current.update(pool=[], watch=[])
+            if missing and not current["reason"]:
+                current["reason"] = "数据不完整，暂停筛选"
+        failed = bool(missing or current.get("error") or (session(now) and not current["live"]))
+        failures = min(previous + 1, len(INTERVALS) - 1) if failed else 0
+        interval = INTERVALS[failures]
+        valid_until = min([current.get("stamp", 0)] + [r["f124"] for r in current["watch"]]) + MAX_AGE
+        if current["live"]:
+            clock = local_time(now)
+            end = clock.replace(hour=11 if clock.hour < 12 else 14,
+                                minute=30 if clock.hour < 12 else 57, second=0)
+            valid_until = min(valid_until, int(end.timestamp()))
+        cached = dict(current, topics=topics, feeds=feeds, missing=missing, backup=data.get("腾讯指数", []),
+                      failures=failures, interval=interval, nextRefresh=interval, servedAt=now,
+                      validUntil=valid_until)
         return cached
 
 

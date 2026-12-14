@@ -39,3 +39,7 @@ th:first-child,td:first-child { text-align: left; position: sticky; left: 0; bac
   h2 { font-size: 16px }
 }
 [hidden] { display: none !important }
+#topicTimes { font-size: 12px; color: #61718a; margin: 8px 0 }
+#backup { padding: 12px; background: #e7efff; border-radius: 10px; margin-top: 10px }
+#rankings .scroll { max-height: 340px }
+#rankings details { margin: 4px 0; padding: 8px 0 }

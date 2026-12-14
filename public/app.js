@@ -30,8 +30,19 @@ function cards(id, values) {
 
 function display(d) {
   const t = d.topics || {};
+  const feeds = d.feeds || {};
+  el('backup').hidden = !d.backup?.length;
+  el('backup').textContent = '腾讯备用指数（仅供查看）　' + (d.backup || []).map(
+    r => r.name + ' ' + r.price + ' (' + r.pct + '%) · ' + china(r.stamp)).join('　');
+  showRanks(feeds);
+  const times = ['涨停池','炸板池','昨日涨停池'].map(k => {
+    const f = feeds[k];
+    return k + (f ? (f.cached ? ' 缓存 ' : ' 采集 ') + china(f.at) : ' 暂缺');
+  });
+  if (t.failureAt) times.push('炸板率取自 ' + china(t.failureAt));
+  el('topicTimes').textContent = times.join('　');
   const main = document.querySelector('main');
-  main.hidden = !d.market && !Object.keys(t).length;
+  main.hidden = !d.market && !Object.keys(t).length && !Object.keys(feeds).length;
   el('summary').hidden = !d.market;
   message([d.error, ...(d.errors || [])].filter(Boolean).join(' · '));
   if (!d.market) {
@@ -44,7 +55,7 @@ function display(d) {
   } else {
     overview(d);
   }
-  el('topicDate').textContent = d.topicDay ? '专题日期 ' + d.topicDay : '';
+  el('topicDate').textContent = Object.values(feeds).some(f => !f.rows && f.cached) ? '部分或全部为缓存 · 北京时间' : '北京时间';
   table('leaders', (t.leaders || []).map(r => [
     r.name + ' ' + r.code, money(r.fund), r.height ?? '—', r.breaks ?? '—'
   ]));
@@ -55,7 +66,7 @@ function display(d) {
     ['昨日涨停股涨幅中位数', t.premium == null ? '—' : t.premium.toFixed(2) + '%', t.premium],
     ['昨日涨停样本', t.samples ?? '—']
   ]);
-  el('coverage').textContent = '有效样本 ' + d.rows.length + ' 只';
+  el('coverage').textContent = '本轮有效样本 ' + d.rows.length + ' 只';
   el('reason').textContent = d.reason || (d.pool.length
     ? '距板 ≤ 3%，尚未触板，连续两个区间主力和大单净额同增'
     : '暂无通过全部条件的股票，连续性判断至少需要三次有效采样。');
@@ -88,33 +99,67 @@ function overview(d) {
     ['大单卖出', bn(m.sell)], ['沪深成交额', bn(m.amount)]
   ]);
   table('indices', d.indices.map(r => [
-    r.f14, r.f104, r.f105, r.f106, bn(r.f6), bn(r.f62), bn(r.f70), bn(r.f71), bn(r.f66), time(r.f124)
+    r.f14, r.f104, r.f105, r.f106, bn(r.f6), bn(r.f62), bn(r.f70), bn(r.f71), bn(r.f72), bn(r.f66), time(r.f124)
   ]));
 }
 
-let expiry;
+function showRanks(feeds) {
+  const root = el('rankings');
+  for (const [i, key] of ['净流入榜','涨幅榜','大单买入榜'].entries()) {
+    const f = feeds[key];
+    const id = 'rank' + i;
+    if (!el(id)) {
+      const block = document.createElement('details');
+      block.innerHTML = '<summary></summary><div class="scroll"><table><thead><tr>' +
+        '<th>股票</th><th>现价</th><th>涨幅</th><th>大单买入</th><th>大单净额</th>' +
+        '<th>主力净额</th><th>行情时间</th></tr></thead><tbody id="' + id + '"></tbody></table></div>';
+      root.append(block);
+    }
+    el(id).closest('details').querySelector('summary').textContent = key + (f
+      ? (f.cached ? ' · 缓存 ' : ' · 最新报价 ') + china(f.stamp) + ' · ' + f.size + ' 只'
+      : ' · 暂缺');
+    table(id, (f?.rows || []).map(r => [
+      r.f14 + ' ' + r.f12, r.f2.toFixed(2), r.f3 + '%', money(r.f70),
+      money(r.f72), money(r.f62), china(r.f124)
+    ]));
+  }
+}
+
+let expiry, previous, failures = 0;
+function pause(reason) {
+  if (!previous) {
+    el('status').textContent = '无法读取行情';
+    message(reason);
+    return;
+  }
+  const feeds = {};
+  for (const [key, row] of Object.entries(previous.feeds)) feeds[key] = {...row, cached:true};
+  display({...previous, live:false, error:reason, feeds, rows:[], pool:[], watch:[],
+           reason:'行情未更新，暂停筛选'});
+}
+
 async function refresh() {
+  let seconds;
   try {
     const response = await fetch('api/market', {cache:'no-store', signal:AbortSignal.timeout(18000)});
     if (!response.ok) throw Error();
     const data = await response.json();
     display(data);
+    previous = data;
+    failures = data.failures;
+    seconds = data.nextRefresh;
     clearTimeout(expiry);
     if (data.live) {
-      const oldest = Math.min(data.stamp, ...data.pool.map(r => r.f124));
-      expiry = setTimeout(() => {
-        el('status').textContent = '行情已过期 · ' + china(data.stamp);
-        table('pool', []);
-        table('watch', []);
-        el('watchTitle').textContent = '样本已过期';
-        el('reason').textContent = '行情超时，暂停筛选';
-      }, Math.max(0, oldest + 90 - data.now) * 1000);
+      expiry = setTimeout(() => pause('行情已过期'), Math.max(0, data.validUntil - data.servedAt) * 1000);
     }
   } catch {
     clearTimeout(expiry);
-    display({error:'请求失败，暂停筛选。请确认 Python 服务正在运行。'});
+    failures = Math.min(failures + 1, 3);
+    seconds = [20, 30, 45, 60][failures];
+    pause('服务连接失败');
   } finally {
-    setTimeout(refresh, 15000);
+    el('interval').textContent = '本轮刷新间隔 ' + seconds + ' 秒';
+    setTimeout(refresh, seconds * 1000);
   }
 }
 refresh();
