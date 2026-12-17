@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>盘见 · 量化选股</title>
+    <link rel="stylesheet" href="screen.css" />
+    <script defer src="screen.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <a class="logo" href="/"
+          ><i><b></b><b></b><b></b></i>盘见</a
+        >
+        <a href="/">资金看盘</a><a href="screen.html" aria-current="page">量化选股</a>
+        <button id="help">筛选规则</button>
+      </nav>
+    </header>
+    <main>
+      <div class="intro">
+        <div>
+          <h1>沪深选股</h1>
+          <p id="source">新浪财报 · 腾讯日线</p>
+        </div>
+        <form id="lookup">
+          <label
+            ><svg
+              width="19"
+              height="19"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <circle cx="10" cy="10" r="7" />
+              <path d="m15 15 6 6" />
+            </svg>
+            <input
+              id="query"
+              aria-label="按名称筛选或输入六位代码体检"
+              placeholder="搜索名称或输入六位代码"
+              maxlength="24"
+              autocomplete="off"
+          /></label>
+          <button class="primary">单股体检</button>
+        </form>
+      </div>
+      <div id="scope">
+        <button aria-pressed="true" data-scope="sample">多因子选股</button
+        ><button aria-pressed="false" data-scope="wide">沪深财务初筛</button>
+        <button id="reload" title="重新计算，复用有效缓存">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 2v6h-6" /></svg
+          >重新计算
+        </button>
+      </div>
+      <div id="message" role="status">正在核对财报与日线…</div>
+      <section id="overview" hidden></section>
+      <section id="results" hidden>
+        <div id="toolbar">
+          <div id="tabs"></div>
+          <label id="focus"><input type="checkbox" id="strict" />仅看强势候选</label>
+          <select id="sector" aria-label="行业筛选">
+            <option value="">全部行业</option>
+          </select>
+          <button id="csv">导出 CSV</button>
+        </div>
+        <div id="scroll">
+          <table>
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="pages">
+          <span id="count"></span><button id="prev">上一页</button><span id="page"></span
+          ><button id="next">下一页</button>
+        </div>
+      </section>
+      <footer>
+        仅供研究，未做历史回测。财务异常需要核查公告，标准审计意见也无法排除造假。候选不代表买入建议。
+      </footer>
+    </main>
+    <dialog aria-labelledby="detailTitle">
+      <div id="top">
+        <h2 id="detailTitle"></h2>
+        <button id="close" aria-label="关闭">×</button>
+      </div>
+      <article></article>
+    </dialog>
+  </body>
+</html>

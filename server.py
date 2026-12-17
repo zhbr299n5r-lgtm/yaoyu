@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from observation import Observation
+import screener
 from flows import RANKS, TOPICS, collect
 from strategy import MAX_AGE, Monitor, local_time, session, topic_metrics
 
@@ -119,6 +120,8 @@ class Handler(SimpleHTTPRequestHandler):
         route = urlsplit(self.path).path
         if route == "/api/market":
             data = snapshot()
+        elif route == "/api/screen":
+            data = screener.api(urlsplit(self.path).query)
         elif route == "/api/observe":
             data = observation.snapshot()
         else:

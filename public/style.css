@@ -52,3 +52,4 @@ th:first-child,td:first-child { text-align: left; position: sticky; left: 0; bac
 #observation .line { flex-wrap:wrap; gap:4px }
 #observation .cached { color:#a15a08 }
 #nearStocks td:nth-child(5) { color:#2357c5; font-weight:600 }
+.screenLink { margin-right:auto; color:#1e53ba; font-weight:600; text-decoration:none; white-space:nowrap }
